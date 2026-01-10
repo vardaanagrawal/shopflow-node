@@ -1,0 +1,4 @@
+{
+  "paymentTimeoutMs": 10000,
+  "orderPageSize": 50
+}

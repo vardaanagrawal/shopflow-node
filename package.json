@@ -1,0 +1,13 @@
+{
+  "name": "shopflow-js",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tiny order/payment service used to demo GhostTrace AI",
+  "scripts": {
+    "test": "node --test",
+    "start": "node src/server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
