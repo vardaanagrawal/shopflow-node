@@ -1,0 +1,2 @@
+# m h dom mon dow command
+0 2 * * * cd /srv/shopflow-js && node jobs/nightlySettlement.js
