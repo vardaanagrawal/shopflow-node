@@ -1,5 +1,5 @@
 // Daily CSV for our retail partner. Runs at 03:00 UTC (deploy/crontab).
-// It consumes the SAME shape that the public API returns.
+// It consumes the SAME shape that the public API returns (amount is a string like "25.00").
 const orders = require("../src/orders");
 
 function buildCsv() {
