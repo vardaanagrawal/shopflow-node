@@ -11,7 +11,7 @@ function reset() {
 }
 
 async function createOrder(amount) {
-  const order = { id: nextId++, amount, status: "NEW" };
+  const order = { id: nextId++, amount, currency: "USD", status: "NEW" };
   store.set(order.id, order);
   await paymentClient.charge(order.id, amount);
   order.status = "PAID";
@@ -20,7 +20,7 @@ async function createOrder(amount) {
 
 // The public API shape. Other systems depend on it.
 function toApiResponse(order) {
-  return { id: order.id, amount: order.amount.toFixed(2), status: order.status };
+  return { id: order.id, amount: order.amount.toFixed(2), currency: order.currency, status: order.status };
 }
 
 function listOrders() {

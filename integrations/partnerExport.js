@@ -3,8 +3,8 @@
 const orders = require("../src/orders");
 
 function buildCsv() {
-  const rows = orders.listOrders().map((o) => [o.id, o.amount.replace(".", ","), o.status].join(";"));
-  return ["id;amount;status", ...rows].join("\n");
+  const rows = orders.listOrders().map((o) => [o.id, o.amount.replace(".", ","), o.currency, o.status].join(";"));
+  return ["id;amount;currency;status", ...rows].join("\n");
 }
 
 if (require.main === module) console.log(buildCsv());
