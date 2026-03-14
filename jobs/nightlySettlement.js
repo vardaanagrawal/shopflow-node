@@ -2,7 +2,7 @@
 // Re-charges pending orders. The gateway is slower during the night batch window.
 const paymentClient = require("../src/paymentClient");
 
-const NIGHTLY_GATEWAY_LATENCY_MS = 8000; // observed during the batch window
+const NIGHTLY_GATEWAY_LATENCY_MS = 18000; // observed during the batch window
 
 async function run(orderIds) {
   const failures = [];
