@@ -137,7 +137,7 @@ def extract_symbols(diff, limit=12):
 def find_references(symbols, changed_paths, per_symbol=8):
     lines_out = []
     for sym in symbols:
-        out = sh(["git", "grep", "-n", "-I", "-F", "--", sym])
+        out = sh(["git", "grep", "-n", "-I", "-F", "-e", sym, "--", ".", ":(exclude).ghosttrace/*.py"])
         hits = [l for l in out.splitlines() if l.split(":", 1)[0] not in changed_paths]
         if hits:
             lines_out.append(f"### `{sym}` is also referenced in files NOT touched by this PR:")
@@ -178,7 +178,7 @@ def risky_history(changed_paths, n=15):
 
 def runtime_surface(cap=5000):
     pats = r"(cron|schedule|@Scheduled|celery|beat|setInterval|node-cron|CronJob|rake_task|sidekiq|airflow)"
-    out = sh(["git", "grep", "-n", "-I", "-i", "-E", pats, "--", ":(exclude)*.md", ":(exclude)*.lock"])
+    out = sh(["git", "grep", "-n", "-I", "-i", "-E", pats, "--", ":(exclude)*.md", ":(exclude)*.lock", ":(exclude).ghosttrace/*.py"])
     infra = [f for f in sh(["git", "ls-files"]).splitlines()
              if re.search(r"(Dockerfile|docker-compose|\.tf$|helm|k8s|kubernetes|Procfile|crontab|\.github/workflows/)", f)]
     return ("Scheduled/background work mentions:\n" + "\n".join(out.splitlines()[:30])[:cap] +

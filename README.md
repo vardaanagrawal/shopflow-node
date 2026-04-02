@@ -1,31 +1,24 @@
 # ShopFlow JS (GhostTrace demo project, Node.js)
 
-A tiny order/payment service with **hidden dependencies**, built to demo GhostTrace AI.
-Zero npm dependencies: `node --test` is the test runner (Node 18+; Node 20+ recommended).
+A tiny order/payment service used to demo GhostTrace AI. Zero npm dependencies: `node --test` is the
+test runner.
 
-| Part | What it does | Hidden link |
-|---|---|---|
-| `config/default.json` | `paymentTimeoutMs` etc. | Also silently controls the nightly job |
-| `src/paymentClient.js` | Calls the payment gateway | Used by the API **and** the nightly job |
-| `jobs/nightlySettlement.js` | 02:00 UTC batch (`deploy/crontab`) | Needs `paymentTimeoutMs` > 18000 |
-| `src/orders.js` `toApiResponse` | Public API shape | Consumed by `integrations/partnerExport.js`, the mobile app |
-| `integrations/partnerExport.js` | 03:00 CSV for a partner, no tests | Calls `o.amount.replace(...)`, so it needs `amount` to be a string |
-| `deploy/Dockerfile` | Production image | Runs Node 18, while CI tests on Node 22 |
-| `.ghosttrace/`, `.github/workflows/ghosttrace.yml` | The GhostTrace agent (Python, runs inside the workflow) | |
+## Layout
+- `src/`: HTTP API, orders, payment client, config loader
+- `config/default.json`: runtime settings
+- `jobs/`: scheduled batch jobs
+- `integrations/`: exports for external partners
+- `deploy/`: Dockerfile and crontab
+- `test/`: unit tests (`npm test`)
+- `.ghosttrace/` + `.github/workflows/ghosttrace.yml`: the GhostTrace agent (Python, runs inside the workflow)
 
-Run tests: `npm test`
+## GhostTrace setup (free)
+Create a free Gemini key at https://aistudio.google.com/apikey and save it as the repository secret
+`GEMINI_API_KEY`. (Gemini's free tier may use prompts to improve Google products: use it only on demo/public code.)
+To use Claude instead: secret `ANTHROPIC_API_KEY` + repository variable `GHOSTTRACE_PROVIDER=anthropic`.
 
-## Free setup
-GhostTrace defaults to Google Gemini's free tier. Create a key at https://aistudio.google.com/apikey and save it as the
-repository secret `GEMINI_API_KEY`. (Gemini's free tier may use prompts to improve Google products: use it only on
-demo/public code.) To use Claude instead: secret `ANTHROPIC_API_KEY` + repository variable `GHOSTTRACE_PROVIDER=anthropic`.
+## Demo branches (open each as a pull request into `main`)
+`feature/lower-timeout`, `feature/api-amount-number`, `feature/use-toSorted`, `feature/docs-typo`
 
-## Demo branches (each simulates a pull request into `main`)
-| Branch | Change | Hidden consequence | Difficulty |
-|---|---|---|---|
-| `feature/lower-timeout` | `paymentTimeoutMs` 30000 -> 10000 | Nightly settlement (18s gateway latency) will fail silently; repeats the March incident | Easy |
-| `feature/api-amount-number` | API `amount` changes from `"25.00"` to `25` | `partnerExport.js` crashes (`o.amount.replace is not a function`) so the partner gets no CSV; mobile app v2.3 breaks | Medium |
-| `feature/use-toSorted` | Uses `Array.prototype.toSorted()` (Node 20+) | Production image runs **Node 18**, so `listOrders` crashes in prod; CI (Node 22) stays green | Hard |
-| `feature/docs-typo` | README wording only | Nothing. Should be rated LOW | Control |
-
-All four branches pass `npm test`.
+All of them pass `npm test`. What each one secretly breaks is in ANSWER-KEY.md, which is deliberately
+kept outside this repository so GhostTrace can't read it. Look only after you've seen the reports.
