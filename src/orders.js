@@ -20,7 +20,7 @@ async function createOrder(amount) {
 
 // The public API shape. Other systems depend on it.
 function toApiResponse(order) {
-  return { id: order.id, amount: order.amount.toFixed(2), currency: order.currency, status: order.status };
+  return { id: order.id, amount: order.amount, currency: order.currency, status: order.status };
 }
 
 function listOrders() {
