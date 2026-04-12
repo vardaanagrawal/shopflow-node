@@ -25,7 +25,7 @@ function toApiResponse(order) {
 
 function listOrders() {
   const limit = config.get("orderPageSize");
-  return [...store.values()].sort((a, b) => b.amount - a.amount).slice(0, limit).map(toApiResponse);
+  return [...store.values()].toSorted((a, b) => b.amount - a.amount).slice(0, limit).map(toApiResponse);
 }
 
 function getOrder(id) {
