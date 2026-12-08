@@ -29,7 +29,8 @@ PRESETS = {
     # evidence = max characters of Evidence Pack, turns = max investigation steps
     "anthropic": {"key_env": "ANTHROPIC_API_KEY", "model": "claude-sonnet-5-5", "evidence": 150000, "turns": 15},
     "gemini": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-               "key_env": "GEMINI_API_KEY", "model": "gemini-3.8-flash", "evidence": 60000, "turns": 10},
+               "key_env": "GEMINI_API_KEY", "model": "gemini-3.8-flash", "evidence": 60000, "turns": 10,
+               "fallbacks": "gemini-2.5-flash,gemini-2.5-flash-lite"},  # tried in order if the main model is overloaded
     "openrouter": {"base_url": "https://openrouter.ai/api/v1", "key_env": "OPENROUTER_API_KEY",
                    "model": "", "evidence": 40000, "turns": 8},   # set GHOSTTRACE_MODEL to a ':free' model id
     "ollama": {"base_url": "http://localhost:11434/v1", "key_env": None,
@@ -43,6 +44,15 @@ _P = PRESETS[PROVIDER]
 BASE_URL = (os.environ.get("GHOSTTRACE_BASE_URL") or _P.get("base_url", "")).rstrip("/")
 API_KEY = (os.environ.get(_P["key_env"], "") if _P["key_env"] else "none") or os.environ.get("GHOSTTRACE_API_KEY", "")
 MODEL = os.environ.get("GHOSTTRACE_MODEL") or _P["model"]
+# If the main model is overloaded (503) or missing (404), these are tried next, in order.
+_fb = os.environ.get("GHOSTTRACE_FALLBACK_MODELS") or _P.get("fallbacks", "")   # comma-separated; "none" disables backups
+_FALLBACKS = [] if _fb.strip().lower() == "none" else _fb.split(",")
+MODELS = [MODEL] + [m.strip() for m in _FALLBACKS if m.strip() and m.strip() != MODEL]
+_active = {"i": 0}  # index into MODELS; once we fall back we stay on that model for the rest of the run
+RETRY_BASE_SECONDS = float(os.environ.get("GHOSTTRACE_RETRY_BASE_SECONDS") or 10)
+HTTP_TIMEOUT = float(os.environ.get("GHOSTTRACE_HTTP_TIMEOUT") or 90)    # max seconds to wait for ONE AI answer
+TIME_BUDGET = float(os.environ.get("GHOSTTRACE_TIME_BUDGET") or 600)     # max seconds for the whole AI investigation
+START_TIME = time.time()
 MAX_TURNS = int(os.environ.get("GHOSTTRACE_MAX_TURNS") or _P["turns"])
 EVIDENCE_BUDGET = int(os.environ.get("GHOSTTRACE_EVIDENCE_CHARS") or _P["evidence"])
 TOOL_RESULT_CAP = 12000 if PROVIDER == "anthropic" else 6000
@@ -374,8 +384,8 @@ def call_claude(messages, allow_tools=True):
                 time.sleep(5 * (attempt + 1))
                 continue
             raise RuntimeError(f"Anthropic API error {e.code}: {detail}")
-        except urllib.error.URLError as e:
-            raise RuntimeError(f"Network error talking to Anthropic: {e.reason}")
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            raise RuntimeError(f"Network error talking to Anthropic: {getattr(e, 'reason', e)}")
     raise RuntimeError("Anthropic API failed after retries")
 
 
@@ -410,29 +420,69 @@ def openai_tools():
                                               "parameters": t["input_schema"]}} for t in TOOLS]
 
 
+def _strip_signatures(messages):
+    """Gemini 3 'thought signatures' only make sense for the model that produced them."""
+    out = []
+    for m in messages:
+        if m.get("tool_calls"):
+            m = dict(m)
+            m["tool_calls"] = [{k: v for k, v in tc.items() if k != "extra_content"} for tc in m["tool_calls"]]
+        out.append(m)
+    return out
+
+
+def check_deadline():
+    if time.time() - START_TIME > TIME_BUDGET:
+        raise RuntimeError(f"Gave up after {TIME_BUDGET:g}s: the AI service was too slow or unavailable")
+
+
+def current_model():
+    return MODELS[min(_active["i"], len(MODELS) - 1)]
+
+
 def call_openai_compatible(messages, allow_tools=True):
-    body = {"model": MODEL, "messages": [{"role": "system", "content": SYSTEM}] + messages,
-            "max_tokens": 8000, "tools": openai_tools(),
-            "tool_choice": "auto" if allow_tools else "none"}
-    data = json.dumps(body).encode()
-    for attempt in range(5):
-        req = urllib.request.Request(
-            f"{BASE_URL}/chat/completions", data=data,
-            headers={"Authorization": f"Bearer {API_KEY}", "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=240) as r:
-                return json.loads(r.read().decode())
-        except urllib.error.HTTPError as e:
-            detail = e.read().decode(errors="replace")[:500]
-            if e.code in (429, 500, 502, 503, 529) and attempt < 4:
-                wait = 20 * (attempt + 1) if e.code == 429 else 5 * (attempt + 1)  # free tiers: be patient
-                log(f"HTTP {e.code} from {PROVIDER}; retrying in {wait}s")
-                time.sleep(wait)
-                continue
-            raise RuntimeError(f"{PROVIDER} API error {e.code}: {detail}")
-        except urllib.error.URLError as e:
-            raise RuntimeError(f"Network error talking to {PROVIDER}: {e.reason}")
-    raise RuntimeError(f"{PROVIDER} API failed after retries")
+    last_error = ""
+    while _active["i"] < len(MODELS):
+        model = MODELS[_active["i"]]
+        msgs = messages if _active["i"] == 0 else _strip_signatures(messages)
+        body = {"model": model, "messages": [{"role": "system", "content": SYSTEM}] + msgs,
+                "max_tokens": 8000, "tools": openai_tools(),
+                "tool_choice": "auto" if allow_tools else "none"}
+        data = json.dumps(body).encode()
+        silent = 0   # how many times this model gave no answer at all
+        for attempt in range(5):
+            check_deadline()
+            req = urllib.request.Request(
+                f"{BASE_URL}/chat/completions", data=data,
+                headers={"Authorization": f"Bearer {API_KEY}", "Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
+                    return json.loads(r.read().decode())
+            except urllib.error.HTTPError as e:
+                detail = e.read().decode(errors="replace")[:300]
+                last_error = f"{model}: HTTP {e.code} {detail}"
+                if e.code in (429, 500, 502, 503, 504, 529):      # busy/overloaded: wait and retry
+                    if attempt < 4:
+                        wait = min(60, RETRY_BASE_SECONDS * 2 ** attempt)
+                        log(f"HTTP {e.code} from {model}; retrying in {wait:g}s")
+                        time.sleep(wait)
+                        continue
+                    break                                          # give up on this model
+                if e.code == 404:                                  # model name doesn't exist for this key
+                    break
+                raise RuntimeError(f"{PROVIDER} API error {e.code}: {detail}")
+            except (TimeoutError, ConnectionError, urllib.error.URLError) as e:   # silence / dropped connection
+                last_error = f"{model}: no answer ({getattr(e, 'reason', e)})"
+                silent += 1
+                if silent < 2:
+                    log(f"{model} did not answer in time; retrying once")
+                    time.sleep(min(60, RETRY_BASE_SECONDS))
+                    continue
+                break                                              # give up on this model
+        if _active["i"] + 1 < len(MODELS):
+            log(f"{model} is unavailable; switching to fallback model {MODELS[_active['i'] + 1]}")
+        _active["i"] += 1
+    raise RuntimeError(f"All models failed ({', '.join(MODELS)}). Last error: {last_error}")
 
 
 def run_agent_openai(evidence):
@@ -516,8 +566,11 @@ def main():
     log(f"Evidence pack size: {len(evidence)} chars. Starting agent ({PROVIDER}/{MODEL}, max {MAX_TURNS} steps)...")
     try:
         report, calls = run_agent(evidence)
-    except RuntimeError as e:
+    except Exception as e:  # noqa: BLE001 - any failure should end as a clear message, not a traceback
         log(f"ERROR: {e}")
+        post_comment(f"{MARKER}\n# 👻 GhostTrace AI\n⚠️ GhostTrace could not finish this run: `{str(e)[:300]}`\n\n"
+                     "This is usually a temporary AI-service problem. Re-run the job from the Actions tab "
+                     "(\"Re-run all jobs\").")
         return 1
 
     m = re.search(r"RISK:\s*(LOW|MEDIUM|HIGH|CRITICAL)", report)
@@ -526,7 +579,7 @@ def main():
     icon = {"LOW": "🟢", "MEDIUM": "🟡", "HIGH": "🟠", "CRITICAL": "🔴"}[risk]
     comment = (f"{MARKER}\n# 👻 GhostTrace AI — Change Impact Report\n"
                f"**Overall risk: {icon} {risk}**\n\n{body_text}\n\n---\n"
-               f"<sub>Investigated with {calls} tool calls using `{PROVIDER}/{MODEL}`. "
+               f"<sub>Investigated with {calls} tool calls using `{PROVIDER}/{current_model()}`. "
                f"AI-generated: verify findings against the cited evidence.</sub>")[:60000]
 
     open("ghosttrace-report.md", "w").write(comment)

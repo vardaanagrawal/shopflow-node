@@ -30,6 +30,14 @@ jobs:
         with:
           python-version: "3.11"
 
+      # Always run the agent from the base branch (e.g. main), not from the PR's own copy.
+      # This keeps the code that sees your secrets trusted, and means fixes merged into main
+      # also apply to pull requests that were opened earlier.
+      - name: Use the trusted GhostTrace agent from the base branch
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: git checkout "origin/$BASE_REF" -- .ghosttrace/agent.py || echo "Base branch has no agent yet; using the PR's copy"
+
       - name: Run GhostTrace
         run: python .ghosttrace/agent.py
         env:
