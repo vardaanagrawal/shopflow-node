@@ -1,6 +1,6 @@
 # ShopFlow JS (GhostTrace demo project, Node.js)
 
-A tiny order/payment service used to demo GhostTrace AI. Zero npm dependencies: `node --test` is the
+A small order and payment service used to demo GhostTrace AI. Zero npm dependencies: `node --test` is the
 test runner.
 
 ## Layout
