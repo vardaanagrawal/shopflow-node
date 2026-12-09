@@ -29,8 +29,8 @@ PRESETS = {
     # evidence = max characters of Evidence Pack, turns = max investigation steps
     "anthropic": {"key_env": "ANTHROPIC_API_KEY", "model": "claude-sonnet-5-5", "evidence": 150000, "turns": 15},
     "gemini": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-               "key_env": "GEMINI_API_KEY", "model": "gemini-3.8-flash", "evidence": 60000, "turns": 10,
-               "fallbacks": "gemini-2.5-flash,gemini-2.5-flash-lite"},  # tried in order if the main model is overloaded
+               "key_env": "GEMINI_API_KEY", "model": "gemini-3.5-flash-lite", "evidence": 60000, "turns": 10,
+               "fallbacks": "gemini-3.8-flash"},  # tried next if the main model is overloaded/missing; more are auto-discovered
     "openrouter": {"base_url": "https://openrouter.ai/api/v1", "key_env": "OPENROUTER_API_KEY",
                    "model": "", "evidence": 40000, "turns": 8},   # set GHOSTTRACE_MODEL to a ':free' model id
     "ollama": {"base_url": "http://localhost:11434/v1", "key_env": None,
@@ -431,6 +431,34 @@ def _strip_signatures(messages):
     return out
 
 
+_discovered = {"done": False}
+
+
+def extend_models_from_api():
+    """Last resort: ask the service which models this key can use right now, and add the best
+    free-tier-friendly Flash models (stable names only; 'lite' first because it has the biggest free quota)."""
+    if _discovered["done"] or PROVIDER != "gemini" or _fb.strip().lower() == "none":
+        return
+    _discovered["done"] = True
+    try:
+        req = urllib.request.Request(f"{BASE_URL}/models", headers={"Authorization": f"Bearer {API_KEY}"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            items = json.loads(r.read().decode()).get("data", [])
+    except Exception as e:  # noqa: BLE001
+        log(f"Could not list available models: {e}")
+        return
+    cands = []
+    for it in items:
+        mid = str(it.get("id", "")).replace("models/", "")
+        m = re.fullmatch(r"gemini-(\d+(?:\.\d+)?)-flash(-lite)?", mid)
+        if m and mid not in MODELS:
+            cands.append((m.group(2) is None, -float(m.group(1)), mid))
+    new = [c[2] for c in sorted(cands)[:3]]
+    if new:
+        log(f"Discovered currently available models: {', '.join(new)}")
+        MODELS.extend(new)
+
+
 def check_deadline():
     if time.time() - START_TIME > TIME_BUDGET:
         raise RuntimeError(f"Gave up after {TIME_BUDGET:g}s: the AI service was too slow or unavailable")
@@ -448,6 +476,8 @@ def call_openai_compatible(messages, allow_tools=True):
         body = {"model": model, "messages": [{"role": "system", "content": SYSTEM}] + msgs,
                 "max_tokens": 8000, "tools": openai_tools(),
                 "tool_choice": "auto" if allow_tools else "none"}
+        if os.environ.get("GHOSTTRACE_REASONING_EFFORT"):          # optional: low | medium | high
+            body["reasoning_effort"] = os.environ["GHOSTTRACE_REASONING_EFFORT"]
         data = json.dumps(body).encode()
         silent = 0   # how many times this model gave no answer at all
         for attempt in range(5):
@@ -461,6 +491,8 @@ def call_openai_compatible(messages, allow_tools=True):
             except urllib.error.HTTPError as e:
                 detail = e.read().decode(errors="replace")[:300]
                 last_error = f"{model}: HTTP {e.code} {detail}"
+                if e.code == 429 and re.search(r"per ?day|daily", detail, re.I):
+                    break                                          # daily free quota used up: waiting won't help
                 if e.code in (429, 500, 502, 503, 504, 529):      # busy/overloaded: wait and retry
                     if attempt < 4:
                         wait = min(60, RETRY_BASE_SECONDS * 2 ** attempt)
@@ -479,9 +511,12 @@ def call_openai_compatible(messages, allow_tools=True):
                     time.sleep(min(60, RETRY_BASE_SECONDS))
                     continue
                 break                                              # give up on this model
-        if _active["i"] + 1 < len(MODELS):
-            log(f"{model} is unavailable; switching to fallback model {MODELS[_active['i'] + 1]}")
+        log(f"{model} failed: {' '.join(last_error.split())[:230]}")
         _active["i"] += 1
+        if _active["i"] >= len(MODELS):
+            extend_models_from_api()
+        if _active["i"] < len(MODELS):
+            log(f"switching to backup model {MODELS[_active['i']]}")
     raise RuntimeError(f"All models failed ({', '.join(MODELS)}). Last error: {last_error}")
 
 

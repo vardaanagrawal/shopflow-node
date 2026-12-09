@@ -47,6 +47,8 @@ jobs:
           # with one of: gemini | anthropic | openrouter | openai-compatible
           GHOSTTRACE_PROVIDER: ${{ vars.GHOSTTRACE_PROVIDER || 'gemini' }}
           GHOSTTRACE_MODEL: ${{ vars.GHOSTTRACE_MODEL }}      # optional; each provider has a default
+          GHOSTTRACE_FALLBACK_MODELS: ${{ vars.GHOSTTRACE_FALLBACK_MODELS }}   # optional, comma-separated; 'none' disables backups
+          GHOSTTRACE_REASONING_EFFORT: ${{ vars.GHOSTTRACE_REASONING_EFFORT }}  # optional: low | medium | high
           # Add only the secret for the provider you use:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
